@@ -1,5 +1,11 @@
 package io.github.solanachetis.mwatestkit
 
+/** Public only for the other modules of mwa-test-kit. It may change or go away in any version. */
+@RequiresOptIn("Only for the modules of mwa-test-kit", RequiresOptIn.Level.ERROR)
+@Retention(AnnotationRetention.BINARY)
+@Target(AnnotationTarget.FUNCTION)
+public annotation class InternalMwaTestKitApi
+
 /**
  * The text a user signs to sign in (Sign in with Solana), written as Solana Mobile's Android library writes it.
  *
@@ -46,6 +52,7 @@ public class SignInMessage(
 
     public companion object {
         /** The domain used when the app gives none: the host in its [identityUri], or null if it has none. */
+        @InternalMwaTestKitApi
         public fun domainOf(identityUri: String): String? {
             val rest = identityUri.substringAfter(':', "")
             if (!rest.startsWith("//")) return null

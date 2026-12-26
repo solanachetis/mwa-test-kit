@@ -1,0 +1,54 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        seeker-connect: ['0.2.0', '0.3.0']
+    env:
+      # Robolectric downloads Android itself, and Maven Central often refuses GitHub's shared machines (error 429).
+      JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+      - uses: actions/cache@v6
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('official-client-check/build.gradle.kts') }}
+      - name: Build and test with Seeker Connect ${{ matrix.seeker-connect }}
+        run: >
+          ./gradlew -PseekerConnect=${{ matrix.seeker-connect }} --stacktrace
+          :mwa-test-kit-core:build :mwa-test-kit-seeker-connect:build :official-client-check:testDebugUnitTest
+
+  # Builds as JitPack does, without the Android module.
+  jitpack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      JITPACK: 'true'
+      GROUP: com.github.solanachetis
+      VERSION: ci
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+      - name: Check that JitPack can publish
+        run: ./gradlew publishToMavenLocal --stacktrace

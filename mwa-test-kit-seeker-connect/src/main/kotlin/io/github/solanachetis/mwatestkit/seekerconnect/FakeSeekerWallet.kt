@@ -13,6 +13,7 @@ import com.solanamobile.seekerconnect.SeekerWalletCapabilities
 import io.github.solanachetis.mwatestkit.Base58
 import io.github.solanachetis.mwatestkit.FakeAccount
 import io.github.solanachetis.mwatestkit.FakeWallet
+import io.github.solanachetis.mwatestkit.InternalMwaTestKitApi
 import io.github.solanachetis.mwatestkit.SignInMessage
 import kotlinx.coroutines.delay
 import kotlinx.serialization.json.Json
@@ -49,6 +50,7 @@ internal class FakeSeekerWallet(
         closed = true
     }
 
+    @OptIn(InternalMwaTestKitApi::class)
     override suspend fun authorize(chain: String?, authToken: String?, signInPayload: SeekerSignInPayload?): SeekerAuthorization {
         val payload = signInPayload?.let { it.copy(domain = it.domain ?: SignInMessage.domainOf(config.identity.uri)) }
         // Builds the message only for its checks.

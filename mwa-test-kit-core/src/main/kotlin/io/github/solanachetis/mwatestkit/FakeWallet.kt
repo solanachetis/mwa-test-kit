@@ -27,7 +27,9 @@ public sealed class Answer {
      * Only for `sign_and_send_transactions`: the user approves and the wallet signs, but the network does not take
      * every transaction. The first [sent] ones got through, the others did not.
      */
-    public data class NotSent(public val sent: Int = 0) : Answer()
+    public class NotSent(public val sent: Int = 0) : Answer() {
+        override fun toString(): String = "NotSent(sent=$sent)"
+    }
 }
 
 /** How the wallet writes a signed message. Real wallets do both. */
@@ -404,6 +406,7 @@ private fun checkIdentity(params: JsonObject) {
 }
 
 /** As Solana Mobile's wallet library does when the app gives no domain. */
+@OptIn(InternalMwaTestKitApi::class)
 private fun defaultDomain(params: JsonObject): String? = (params["identity"] as? JsonObject)?.let { identity ->
     val uri = identity.text("uri")
     if (uri != null) SignInMessage.domainOf(uri) else identity.text("name")

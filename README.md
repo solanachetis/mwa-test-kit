@@ -3,7 +3,7 @@
 A fake Solana wallet for tests. It speaks Mobile Wallet Adapter (MWA) 2.0, plugs into Seeker Connect, and needs no
 phone, emulator or Android.
 
-**Unofficial, work in progress, not published.** Not made or endorsed by Solana Mobile.
+**Unofficial.** A community library, not made or endorsed by Solana Mobile. First version: names may still change.
 
 - Real Ed25519 signatures of messages, transactions and sign-ins, from test accounts that are the same on every run
 - Both ways real wallets write a signed message: message + signature (the specification), or the signature alone
@@ -13,7 +13,33 @@ phone, emulator or Android.
 - No wallet installed, expired or renewed tokens, and a record of everything the app asked
 - **Nothing ever reaches a network:** sending a transaction is only pretended
 
-Use it with `testImplementation` only: it must never be part of the app you ship.
+## Install
+
+In `settings.gradle.kts`, add JitPack to the repositories:
+
+```kotlin
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+        maven("https://jitpack.io")
+    }
+}
+```
+
+In your module's `build.gradle.kts`:
+
+```kotlin
+dependencies {
+    // With Seeker Connect. For another MWA client, take mwa-test-kit-core instead.
+    testImplementation("com.github.solanachetis.mwa-test-kit:mwa-test-kit-seeker-connect:0.1.0")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
+    testImplementation(kotlin("test-junit")) // in a module without Android: kotlin("test")
+}
+```
+
+Use it with `testImplementation` only: it must never be part of the app you ship. It needs Java 17 and Kotlin 2.2, or
+later.
 
 ## With Seeker Connect
 
