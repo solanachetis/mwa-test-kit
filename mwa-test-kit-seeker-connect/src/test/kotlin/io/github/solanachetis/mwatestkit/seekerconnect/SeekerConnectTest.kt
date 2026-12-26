@@ -18,6 +18,7 @@ import io.github.solanachetis.mwatestkit.Base58
 import io.github.solanachetis.mwatestkit.FakeAccount
 import io.github.solanachetis.mwatestkit.FakeWallet
 import io.github.solanachetis.mwatestkit.SignedMessageFormat
+import io.github.solanachetis.mwatestkit.sampleTransaction
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -75,6 +76,9 @@ class SeekerConnectTest {
             seeker.signMessages(Unit, listOf(alice.address), listOf("Hello".encodeToByteArray()))
         }
         assertEquals(SeekerConnectException.Code.REQUEST_DECLINED, error.code)
+
+        val signed = seeker.signTransactions(Unit, listOf(sampleTransaction(alice)))
+        assertTrue(alice.verify(sampleTransaction(alice).drop(65).toByteArray(), signed.single().copyOfRange(1, 65)))
     }
 
     @Test

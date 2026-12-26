@@ -39,6 +39,13 @@ As on a phone, a badly written request (an icon that is not a relative address, 
 empty message) throws a plain `IllegalArgumentException`, and a second request while the first one waits throws an
 `UnsupportedOperationException`. Neither is a `SeekerConnectException`.
 
+The wallet refuses bytes that are not a transaction. `sampleTransaction(alice)` makes one that is well formed, unsigned,
+and useless on any network:
+
+```kotlin
+val signed = seeker.signTransactions(Unit, listOf(sampleTransaction(alice)))
+```
+
 Waiting times follow the test clock of `runTest`: a 90-second timeout takes no real time.
 
 ## With another MWA client
@@ -52,8 +59,9 @@ thread: that client ignores a reply that arrives before its own send has returne
 - The tests Solana Mobile publishes for every implementation of `SeekerLink`: 25 of 28. The other 3 ask the wallet to sign
   four meaningless bytes as a transaction, which this wallet refuses. Our own tests cover the same behavior with real
   transactions.
-- The part of Seeker Connect 0.3.0 that writes requests and reads replies, and our stand-in for it, get the same calls, good and bad, and must give the same
-  results and the same exceptions.
+- The part of Seeker Connect that writes requests and reads replies, and our stand-in for it, get the same calls, good
+  and bad, and must give the same results and the same exceptions.
+- All of this with Seeker Connect 0.2.0 and 0.3.0. The kit asks for 0.2.0 or later: your tests keep your app's version.
 - Solana Mobile's Android client 2.2.1, unchanged, talks to the wallet.
 - Signatures are verified with the JDK, and transactions are built with Solana Mobile's `web3-solana`.
 
@@ -72,4 +80,5 @@ A fake wallet only imitates known behavior. Test on a real phone before a releas
 ## Build
 
 `./gradlew :mwa-test-kit-core:build :mwa-test-kit-seeker-connect:build :official-client-check:testDebugUnitTest`
-(JDK 21, Android SDK 37)
+(JDK 21, Android SDK 37). Add `-PseekerConnect=0.2.0` or `0.3.0` to choose the version of Seeker
+Connect the tests use.

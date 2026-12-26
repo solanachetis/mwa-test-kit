@@ -452,6 +452,39 @@ class FakeWalletTest {
         assertTrue(wallet.calls.all { it.errorCode == null })
     }
 
+    @Test
+    fun `sample transactions are real ones, for one or many signers`() {
+        val accounts = List(12) { FakeAccount.numbered(it + 1) }
+        val wallet = FakeWallet(accounts)
+        val session = wallet.newSession().apply { authorize() }
+        for (count in 1..12) {
+            val signers = accounts.take(count)
+            val sample = sampleTransaction(*signers.toTypedArray())
+            // Solana Mobile's own library reads it, and writes the same bytes.
+            val read = Transaction.from(sample)
+            assertContentEquals(sample, read.serialize())
+            assertEquals(signers.map { it.address }, read.message.accounts.map { it.base58() })
+            val message = sample.copyOfRange(1 + 64 * count, sample.size)
+            val signed = session.signTransactions("sign_transactions", sample).signedPayloads().single()
+            signers.forEachIndexed { i, signer ->
+                assertTrue(javaVerifies(signer, message, signed.copyOfRange(1 + 64 * i, 65 + 64 * i)), "$i of $count")
+            }
+            session.signTransactions("sign_and_send_transactions", sample).result()
+        }
+    }
+
+    @Test
+    fun `sample transactions stay the same, and differ by their number`() {
+        assertContentEquals(sampleTransaction(alice), sampleTransaction(alice, number = 1))
+        assertEquals(256, (0..255).map { sampleTransaction(alice, number = it).toList() }.distinct().size)
+        for (bad in listOf<() -> Unit>(
+            { sampleTransaction() },
+            { sampleTransaction(alice, alice) },
+            { sampleTransaction(*Array(13) { FakeAccount.numbered(it + 1) }) },
+            { sampleTransaction(alice, number = 256) },
+        )) assertFailsWith<IllegalArgumentException> { bad() }
+    }
+
     private fun base64(bytes: ByteArray): String = Base64.getEncoder().encodeToString(bytes)
 
     private fun transaction(vararg signers: FakeAccount, size: Int = 1): ByteArray {

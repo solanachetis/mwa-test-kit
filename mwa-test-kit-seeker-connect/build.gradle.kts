@@ -25,12 +25,16 @@ tasks.withType<JavaCompile>().configureEach {
     options.release.set(17)
 }
 
+// Another version to test with: -PseekerConnect=0.3.0
+val seekerConnect = providers.gradleProperty("seekerConnect").getOrElse("0.2.0")
+
 dependencies {
     api(project(":mwa-test-kit-core"))
-    api("com.solanamobile:seeker-connect-core:0.3.0")
+    // The oldest version that works, so that an app's tests keep the version the app ships.
+    api("com.solanamobile:seeker-connect-core:0.2.0")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
     testImplementation("com.solanamobile:web3-solana:0.3.1")
-    testImplementation(testFixtures("com.solanamobile:seeker-connect-core:0.3.0"))
+    testImplementation(testFixtures("com.solanamobile:seeker-connect-core:$seekerConnect"))
 }
 
 tasks.test {
