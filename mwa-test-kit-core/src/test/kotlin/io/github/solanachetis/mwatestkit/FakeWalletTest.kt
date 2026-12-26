@@ -1,5 +1,10 @@
 package io.github.solanachetis.mwatestkit
 
+import com.solana.publickey.SolanaPublicKey
+import com.solana.transaction.AccountMeta
+import com.solana.transaction.Message
+import com.solana.transaction.Transaction
+import com.solana.transaction.TransactionInstruction
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
@@ -64,8 +69,11 @@ class FakeWalletTest {
         assertEquals(alice.address, FakeAccount.numbered(1).address)
         assertNotEquals(alice.address, bob.address)
         // The System Program address, then a known base58 pair.
-        assertEquals("1".repeat(32), base58(ByteArray(32)))
-        assertEquals("2g", base58(byteArrayOf(0x61)))
+        assertEquals("1".repeat(32), Base58.encode(ByteArray(32)))
+        assertEquals("2g", Base58.encode(byteArrayOf(0x61)))
+        for (bytes in listOf(ByteArray(0), ByteArray(3), byteArrayOf(0, 0, -1, 5), alice.publicKey)) {
+            assertContentEquals(bytes, Base58.decode(Base58.encode(bytes)))
+        }
     }
 
     @Test
@@ -150,7 +158,8 @@ class FakeWalletTest {
         session.call("authorize", """{"cluster":"devnet"}""").result()
         session.sign(listOf(alice), hello)
         assertEquals("solana:devnet", wallet.calls[0].chain)
-        assertContentEquals(hello, wallet.calls[1].messages.single())
+        assertContentEquals(hello, wallet.calls[1].payloads.single())
+        assertEquals(listOf(alice.address), wallet.calls[1].addresses)
     }
 
     @Test
@@ -171,7 +180,7 @@ class FakeWalletTest {
         for (bad in listOf("[]", "{}", "1", """{"id":1,"method":5}""", """{"method":"authorize"}""")) {
             assertEquals(-32600, code(bad), bad)
         }
-        assertEquals(-32601, session.call("sign_transactions", "{}").errorCode())
+        assertEquals(-32601, session.call("clone_authorization", "{}").errorCode())
         assertEquals(-32602, code("""{"id":1,"method":"authorize","params":[]}"""))
         assertEquals(-32602, code("""{"id":1,"method":"sign_messages","params":[]}"""))
         for (bad in listOf(
@@ -184,6 +193,106 @@ class FakeWalletTest {
         assertEquals(-32602, session.call("authorize", """{"chain":3}""").errorCode())
         assertEquals(-32602, session.call("deauthorize", "{}").errorCode())
     }
+
+    @Test
+    fun `signs a real transaction in the place of the account`() {
+        val session = FakeWallet(listOf(alice)).newSession().apply { authorize() }
+        val unsigned = transaction(alice, bob)
+        val signed = session.signTransactions("sign_transactions", unsigned).signedPayloads().single()
+        val message = unsigned.copyOfRange(1 + 128, unsigned.size)
+        assertEquals(2, signed[0])
+        assertTrue(javaVerifies(alice, message, signed.copyOfRange(1, 65)))
+        assertContentEquals(ByteArray(64), signed.copyOfRange(65, 129), "bob still has to sign")
+        assertContentEquals(message, signed.copyOfRange(129, signed.size))
+    }
+
+    @Test
+    fun `signs a version 0 transaction`() {
+        val session = FakeWallet(listOf(alice)).newSession().apply { authorize() }
+        val legacy = transaction(alice)
+        // Version 0 is the same message with a version in front and a list of address tables, here empty, at the end.
+        val unsigned = legacy.copyOf(65) + 0x80.toByte() + legacy.copyOfRange(65, legacy.size) + 0
+        val signed = session.signTransactions("sign_transactions", unsigned).signedPayloads().single()
+        assertTrue(javaVerifies(alice, unsigned.copyOfRange(65, unsigned.size), signed.copyOfRange(1, 65)))
+    }
+
+    @Test
+    fun `pretends to send and returns the first signature`() {
+        val wallet = FakeWallet(listOf(alice, bob))
+        val session = wallet.newSession().apply { authorize() }
+        val unsigned = transaction(alice, bob)
+        val id = session.signTransactions("sign_and_send_transactions", unsigned).result()["signatures"]!!.jsonArray.single()
+        val signature = Base64.getDecoder().decode(id.jsonPrimitive.content)
+        assertTrue(javaVerifies(alice, unsigned.copyOfRange(129, unsigned.size), signature))
+        assertContentEquals(unsigned, wallet.calls.last().payloads.single())
+    }
+
+    @Test
+    fun `refuses transactions it cannot sign, and says which`() {
+        val wallet = FakeWallet(listOf(alice), maxTransactionsPerRequest = 3)
+        val session = wallet.newSession()
+        val good = transaction(alice)
+        assertEquals(-1, session.signTransactions("sign_transactions", good).errorCode())
+        session.authorize()
+        fun valid(method: String, vararg payloads: ByteArray): List<String> {
+            val error = session.signTransactions(method, *payloads)
+            assertEquals(-2, error.errorCode())
+            return error["error"]!!.jsonObject["data"]!!.jsonObject["valid"]!!.jsonArray.map { it.jsonPrimitive.content }
+        }
+        assertEquals(listOf("true", "false", "false"), valid("sign_transactions", good, transaction(bob), byteArrayOf(40, 50, 60, 70)))
+        // Every cut transaction up to its blockhash, and a version that does not exist.
+        for (length in 1..<good.size - 6) assertEquals(listOf("false"), valid("sign_transactions", good.copyOf(length)), "$length")
+        assertEquals(listOf("false"), valid("sign_transactions", good.copyOf(65) + 0x81.toByte() + good.copyOfRange(65, good.size) + 0))
+        // Sending needs every signature, signing does not.
+        assertEquals(listOf("false"), valid("sign_and_send_transactions", transaction(alice, bob)))
+        assertEquals(-6, session.signTransactions("sign_transactions", good, good, good, good).errorCode())
+        wallet.willAnswer(Answer.DECLINE)
+        assertEquals(-3, session.signTransactions("sign_transactions", good).errorCode())
+    }
+
+    @Test
+    fun `signs in with a real signature`() {
+        val wallet = FakeWallet(listOf(alice, bob))
+        val params = """{"sign_in_payload":{"domain":"example.com","address":"${bob.address}","statement":"Bonjour","nonce":"12345678"}}"""
+        val proof = wallet.newSession().call("authorize", params).result()["sign_in_result"]!!.jsonObject
+        fun bytes(key: String) = Base64.getDecoder().decode(proof[key]!!.jsonPrimitive.content)
+        assertEquals(
+            "example.com wants you to sign in with your Solana account:\n${bob.address}\n\nBonjour\n\nNonce: 12345678",
+            bytes("signed_message").decodeToString(),
+        )
+        assertTrue(javaVerifies(bob, bytes("signed_message"), bytes("signature")))
+    }
+
+    @Test
+    fun `a sign-in always asks the user, even with a known token`() {
+        val wallet = FakeWallet().apply { willAnswer(Answer.DECLINE) }
+        val token = wallet.approveBeforehand()
+        val params = """{"auth_token":"$token","sign_in_payload":{"domain":"example.com"}}"""
+        assertEquals(-1, wallet.newSession().call("authorize", params).errorCode())
+        assertEquals(token, wallet.newSession().call("authorize", params).result()["auth_token"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `badly formed sign-ins get an error, and an old wallet ignores them`() {
+        for (bad in listOf("1", "{}", """{"domain":1}""", """{"domain":"a","address":"${bob.address}"}""", """{"domain":"a","resources":[1]}""")) {
+            assertEquals(-32602, FakeWallet(listOf(alice)).newSession().call("authorize", """{"sign_in_payload":$bad}""").errorCode(), bad)
+        }
+        val old = FakeWallet(supportsSignIn = false).newSession().call("authorize", """{"sign_in_payload":{"domain":"a"}}""")
+        assertNull(old.result()["sign_in_result"])
+    }
+
+    private fun transaction(vararg signers: FakeAccount): ByteArray {
+        val program = SolanaPublicKey(ByteArray(32) { 7 })
+        val metas = signers.map { AccountMeta(SolanaPublicKey(it.publicKey), true, true) }
+        val message = Message.Builder()
+            .addInstruction(TransactionInstruction(program, metas, byteArrayOf(1)))
+            .setRecentBlockhash(Base58.encode(ByteArray(32) { 5 }))
+            .build()
+        return Transaction(message).serialize()
+    }
+
+    private fun FakeWallet.Session.signTransactions(method: String, vararg transactions: ByteArray): JsonObject =
+        call(method, transactions.joinToString(",", """{"payloads":[""", "]}") { "\"${Base64.getEncoder().encodeToString(it)}\"" })
 
     private fun FakeWallet.Session.call(method: String, params: String): JsonObject =
         parseJson(handle("""{"jsonrpc":"2.0","id":7,"method":"$method","params":$params}""")!!).jsonObject

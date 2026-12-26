@@ -16,11 +16,12 @@ internal const val INVALID_PARAMS = -32602
 
 // Mobile Wallet Adapter 2.0
 internal const val AUTHORIZATION_FAILED = -1
+internal const val INVALID_PAYLOADS = -2
 internal const val NOT_SIGNED = -3
 internal const val TOO_MANY_PAYLOADS = -6
 internal const val CHAIN_NOT_SUPPORTED = -7
 
-internal class RpcError(val code: Int, override val message: String) : Exception(message)
+internal class RpcError(val code: Int, override val message: String, val data: JsonObject? = null) : Exception(message)
 
 internal fun parseJson(text: String): JsonElement = Json.parseToJsonElement(text)
 
@@ -29,6 +30,15 @@ internal fun JsonObject.text(key: String): String? = when (val value = this[key]
     null, JsonNull -> null
     is JsonPrimitive if value.isString -> value.content
     else -> throw RpcError(INVALID_PARAMS, "$key must be a text")
+}
+
+/** The list of texts under [key], or null if it is absent. */
+internal fun JsonObject.texts(key: String): List<String>? = when (val value = this[key]) {
+    null, JsonNull -> null
+    is JsonArray -> value.map { item ->
+        (item as? JsonPrimitive)?.takeIf { it.isString }?.content ?: throw RpcError(INVALID_PARAMS, "$key must hold texts")
+    }
+    else -> throw RpcError(INVALID_PARAMS, "$key must be a list")
 }
 
 /** The non-empty list of base64 texts under [key], decoded. */

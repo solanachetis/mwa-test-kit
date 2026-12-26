@@ -3,7 +3,6 @@ package io.github.solanachetis.mwatestkit
 import org.bouncycastle.crypto.params.Ed25519PrivateKeyParameters
 import org.bouncycastle.crypto.params.Ed25519PublicKeyParameters
 import org.bouncycastle.crypto.signers.Ed25519Signer
-import java.math.BigInteger
 
 /**
  * A test account with a real Ed25519 key pair, so its signatures can really be verified.
@@ -20,7 +19,7 @@ public class FakeAccount private constructor(
     public val publicKey: ByteArray get() = publicKeyBytes.copyOf()
 
     /** The address as people read it, in base58. */
-    public val address: String = base58(publicKeyBytes)
+    public val address: String = Base58.encode(publicKeyBytes)
 
     internal fun sign(message: ByteArray): ByteArray = Ed25519Signer().run {
         init(true, privateKey)
@@ -49,18 +48,4 @@ public class FakeAccount private constructor(
             return FakeAccount(Ed25519PrivateKeyParameters(seed, 0), label)
         }
     }
-}
-
-private const val BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
-
-internal fun base58(bytes: ByteArray): String {
-    val digits = StringBuilder()
-    var rest = BigInteger(1, bytes)
-    while (rest.signum() > 0) {
-        val (quotient, digit) = rest.divideAndRemainder(BigInteger.valueOf(58))
-        digits.append(BASE58[digit.toInt()])
-        rest = quotient
-    }
-    repeat(bytes.takeWhile { it == 0.toByte() }.size) { digits.append(BASE58[0]) }
-    return digits.reverse().toString()
 }

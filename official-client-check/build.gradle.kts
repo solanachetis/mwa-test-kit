@@ -21,6 +21,7 @@ kotlin {
 dependencies {
     testImplementation(project(":mwa-test-kit-core"))
     testImplementation("com.solanamobile:mobile-wallet-adapter-clientlib:2.2.1")
+    testImplementation("com.solanamobile:web3-solana:0.3.1")
     testImplementation("org.robolectric:robolectric:4.16")
     testImplementation(kotlin("test-junit"))
 }

@@ -4,6 +4,12 @@ import android.net.Uri
 import com.solana.mobilewalletadapter.clientlib.protocol.JsonRpc20Client
 import com.solana.mobilewalletadapter.clientlib.protocol.MobileWalletAdapterClient
 import com.solana.mobilewalletadapter.common.ProtocolContract
+import com.solana.mobilewalletadapter.common.signin.SignInWithSolana
+import com.solana.publickey.SolanaPublicKey
+import com.solana.transaction.AccountMeta
+import com.solana.transaction.Message
+import com.solana.transaction.Transaction
+import com.solana.transaction.TransactionInstruction
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
@@ -77,6 +83,44 @@ class OfficialClientTest {
     @Test
     fun `reads the wallet limits`() {
         assertEquals(5, connect().getCapabilities().get(5, TimeUnit.SECONDS).maxMessagesPerSigningRequest)
+    }
+
+    @Test
+    fun `reads signed and sent transactions, and invalid ones`() {
+        val client = connect().apply { authorizeOnDevnet() }
+        val message = Message.Builder()
+            .addInstruction(TransactionInstruction(SolanaPublicKey(ByteArray(32) { 7 }), listOf(AccountMeta(SolanaPublicKey(alice.publicKey), true, true)), byteArrayOf(1)))
+            .setRecentBlockhash(Base58.encode(ByteArray(32) { 5 }))
+            .build()
+        val unsigned = Transaction(message).serialize()
+        @Suppress("DEPRECATION")
+        val signed = client.signTransactions(arrayOf(unsigned)).get(5, TimeUnit.SECONDS).signedPayloads.single()
+        val signature = Transaction.from(signed).signatures.single()
+        assertTrue(alice.verify(message.serialize(), signature))
+        val sent = client.signAndSendTransactions(arrayOf(unsigned), null, null, null, null, null).get(5, TimeUnit.SECONDS)
+        assertContentEquals(signature, sent.signatures.single())
+        val failure = assertFailsWith<ExecutionException> {
+            client.signAndSendTransactions(arrayOf(unsigned, byteArrayOf(1)), null, null, null, null, null).get(5, TimeUnit.SECONDS)
+        }
+        assertContentEquals(booleanArrayOf(true, false), assertIs<MobileWalletAdapterClient.InvalidPayloadsException>(failure.cause).validPayloads)
+    }
+
+    @Test
+    fun `writes the same sign-in text as the official library`() {
+        val date = "2026-12-26T10:00:00Z"
+        val full = SignInWithSolana.Payload(
+            "example.com", bob.publicKey, "Bonjour", Uri.parse("https://example.com/login"), "1", "solana:devnet", "12345678",
+            date, date, date, "id-1", arrayOf(Uri.parse("https://example.com/a"), Uri.parse("https://example.com/b")),
+        )
+        val withoutStatement = SignInWithSolana.Payload("example.com", bob.publicKey, null, null, "1", null, null, null, null, null, null, null)
+        val shortest = SignInWithSolana.Payload("example.com", bob.publicKey, null, null, null, null, null, null, null, null, null, null)
+        val statementOnly = SignInWithSolana.Payload("example.com", bob.publicKey, "Bonjour", null, null, null, null, null, null, null, null, null)
+        for (payload in listOf(full, withoutStatement, shortest, statementOnly)) {
+            val proof = connect().authorize(null, null, "Test app", ProtocolContract.CHAIN_SOLANA_DEVNET, null, null, null, payload)
+                .get(5, TimeUnit.SECONDS).signInResult!!
+            assertEquals(payload.prepareMessage(bob.publicKey), proof.signedMessage.decodeToString())
+            assertTrue(bob.verify(proof.signedMessage, proof.signature))
+        }
     }
 
     @Test

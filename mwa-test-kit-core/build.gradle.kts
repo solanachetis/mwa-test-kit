@@ -30,6 +30,8 @@ dependencies {
     // Ed25519. The JDK has it too, but Robolectric replaces the JDK's security providers.
     implementation("org.bouncycastle:bcprov-jdk18on:1.87")
     testImplementation(kotlin("test"))
+    // Builds real transactions, so that our reader is not tested on our own idea of them.
+    testImplementation("com.solanamobile:web3-solana:0.3.1")
 }
 
 tasks.test {
