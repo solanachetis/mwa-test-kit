@@ -27,7 +27,11 @@ class OfficialContractTest : SeekerLinkContractTest<Unit>() {
     private class Context : SeekerLinkContractContext<Unit>, SeekerLinkContractObservations {
         private val alice = FakeAccount.numbered(1)
         private fun wallet(supportsSignIn: Boolean) =
-            FakeWallet(listOf(alice), maxMessagesPerRequest = 5, walletUriBase = "https://wallet.example.com", supportsSignIn = supportsSignIn)
+            FakeWallet(listOf(alice)).apply {
+                maxMessagesPerRequest = 5
+                walletUriBase = "https://wallet.example.com"
+                this.supportsSignIn = supportsSignIn
+            }
 
         override var link = FakeSeekerLink<Unit>(wallet(supportsSignIn = true))
         override val host = Unit
@@ -71,14 +75,14 @@ class OfficialContractTest : SeekerLinkContractTest<Unit>() {
             link.otherWalletUris = walletUriBases
         }
 
-        override fun scriptAuthorizeDecline() = link.wallet.willAnswer(Answer.DECLINE)
-        override fun scriptSigningDecline() = link.wallet.willAnswer(Answer.APPROVE, Answer.DECLINE)
+        override fun scriptAuthorizeDecline() = link.wallet.willAnswer(Answer.Decline)
+        override fun scriptSigningDecline() = link.wallet.willAnswer(Answer.Approve, Answer.Decline)
         override fun scriptNoSignInSupport() {
             link = FakeSeekerLink(wallet(supportsSignIn = false))
         }
 
         override fun scriptUnresponsiveWallet() {
-            link.walletConnects = false
+            link.walletLaunch = WalletLaunch.NEVER_CONNECTS
         }
 
         override fun sessionsOpened() = link.sessionsOpened

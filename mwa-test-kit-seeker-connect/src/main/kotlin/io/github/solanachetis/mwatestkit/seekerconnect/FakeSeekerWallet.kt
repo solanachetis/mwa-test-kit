@@ -27,24 +27,37 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import java.net.URI
 import java.util.Base64
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
-/** Turns Seeker Connect's calls into MWA requests, and the replies back, as the official Android link does. */
+/**
+ * Turns Seeker Connect's calls into MWA requests, and the replies back, as the official Android link does. Like it, it
+ * throws a plain [IllegalArgumentException] for what the official client refuses to send. `official-client-check`
+ * compares the two.
+ */
 internal class FakeSeekerWallet(
     private val session: FakeWallet.Session,
     private val config: SeekerConnectConfig,
 ) : SeekerWallet {
     @Volatile
     private var closed = false
-    private var lastId = 0
+    private val lastId = AtomicInteger()
+    private val waiting = AtomicBoolean()
 
     fun close() {
         closed = true
     }
 
     override suspend fun authorize(chain: String?, authToken: String?, signInPayload: SeekerSignInPayload?): SeekerAuthorization {
-        val payload = signInPayload?.let { it.copy(domain = it.domain ?: URI(config.identity.uri).host) }
+        val payload = signInPayload?.let { it.copy(domain = it.domain ?: SignInMessage.domainOf(config.identity.uri)) }
+        // Builds the message only for its checks.
+        payload?.message(payload.address?.also(Base58::decode).orEmpty())
+        require(config.identity.uri.substringAfter(':', "").startsWith("/")) {
+            "If non-null, identityUri must be an absolute, hierarchical Uri"
+        }
+        require(config.identity.icon?.contains(':') != true) { "If non-null, iconRelativeUri must be a relative Uri" }
+        require(CHAIN.matches(chain ?: config.chain)) { "provided chain is not a valid chain identifier" }
         val result = call("authorize", buildJsonObject {
             put("identity", buildJsonObject {
                 put("uri", config.identity.uri)
@@ -75,20 +88,8 @@ internal class FakeSeekerWallet(
     /** What the official link does when the wallet does not know Sign in with Solana: it has the message signed. */
     private suspend fun signInWithMessage(payload: SeekerSignInPayload, firstAddress: String): SeekerSignInResult {
         val address = payload.address ?: firstAddress
-        val message = SignInMessage(
-            domain = payload.domain!!,
-            address = address,
-            statement = payload.statement,
-            uri = payload.uri,
-            version = payload.version,
-            chainId = payload.chainId,
-            nonce = payload.nonce,
-            issuedAt = payload.issuedAt,
-            expirationTime = payload.expirationTime,
-            notBefore = payload.notBefore,
-            requestId = payload.requestId,
-            resources = payload.resources,
-        ).toString().encodeToByteArray()
+        checkNotNull(payload.domain) { "cannot prepare sign in message, no domain provided" }
+        val message = payload.message(address).toString().encodeToByteArray()
         // The signature comes last, whether or not the wallet repeats the message before it.
         val signature = signMessages(listOf(address), listOf(message)).single().takeLast(FakeAccount.SIGNATURE_SIZE).toByteArray()
         return SeekerSignInResult(address, Base58.decode(address), message, signature)
@@ -111,17 +112,23 @@ internal class FakeSeekerWallet(
         )
     }
 
-    override suspend fun signMessages(addresses: List<String>, payloads: List<ByteArray>): List<ByteArray> =
-        call("sign_messages", buildJsonObject {
-            put("addresses", base64List(addresses.map(Base58::decode)))
+    override suspend fun signMessages(addresses: List<String>, payloads: List<ByteArray>): List<ByteArray> {
+        val signers = addresses.map(Base58::decode)
+        require(payloads.none { it.isEmpty() }) { "messages must not be null or empty" }
+        return call("sign_messages", buildJsonObject {
+            put("addresses", base64List(signers))
             put("payloads", base64List(payloads))
         }).bytesList("signed_payloads")
+    }
 
-    override suspend fun signTransactions(payloads: List<ByteArray>): List<ByteArray> =
-        call("sign_transactions", buildJsonObject { put("payloads", base64List(payloads)) }).bytesList("signed_payloads")
+    override suspend fun signTransactions(payloads: List<ByteArray>): List<ByteArray> {
+        require(payloads.none { it.isEmpty() }) { "transactions must not be null or empty" }
+        return call("sign_transactions", buildJsonObject { put("payloads", base64List(payloads)) }).bytesList("signed_payloads")
+    }
 
-    override suspend fun signAndSendTransactions(payloads: List<ByteArray>, options: SeekerSignAndSendOptions?): List<ByteArray> =
-        call("sign_and_send_transactions", buildJsonObject {
+    override suspend fun signAndSendTransactions(payloads: List<ByteArray>, options: SeekerSignAndSendOptions?): List<ByteArray> {
+        require(payloads.none { it.isEmpty() }) { "transactions must be null or empty" }
+        return call("sign_and_send_transactions", buildJsonObject {
             put("payloads", base64List(payloads))
             options?.let {
                 put("options", buildJsonObject {
@@ -135,20 +142,35 @@ internal class FakeSeekerWallet(
                 })
             }
         }).bytesList("signatures")
+    }
 
     private suspend fun call(method: String, params: JsonObject): JsonObject {
-        if (closed) throw SeekerConnectException(Code.SESSION_CLOSED, "The wallet session ended")
+        if (closed || session.isClosed) throw sessionEnded()
+        if (!waiting.compareAndSet(false, true)) {
+            throw UnsupportedOperationException("Only a single request may be outstanding")
+        }
+        try {
+            return send(method, params)
+        } finally {
+            waiting.set(false)
+        }
+    }
+
+    private fun sessionEnded() = SeekerConnectException(Code.SESSION_CLOSED, "The wallet session ended")
+
+    private suspend fun send(method: String, params: JsonObject): JsonObject {
         val request = buildJsonObject {
             put("jsonrpc", "2.0")
-            put("id", ++lastId)
+            put("id", lastId.incrementAndGet())
             put("method", method)
             put("params", params)
         }
         val text = session.handle(request.toString())
         if (text == null) {
-            delay(REPLY_TIMEOUT_MS)
-            throw SeekerConnectException(Code.SESSION_CLOSED, "The wallet session ended")
+            delay(if (session.isClosed) REPLY_MS else REPLY_TIMEOUT_MS)
+            throw sessionEnded()
         }
+        delay(REPLY_MS)
         val reply = Json.parseToJsonElement(text).jsonObject
         val error = reply["error"]?.jsonObject ?: return reply.getValue("result").jsonObject
         val code = error.getValue("code").jsonPrimitive.int
@@ -162,8 +184,28 @@ internal class FakeSeekerWallet(
     private companion object {
         /** How long the official Android link waits for a reply. */
         const val REPLY_TIMEOUT_MS = 90_000L
+
+        /** No reply comes at once, so that tests see the moment when the app waits. */
+        const val REPLY_MS = 1L
+
+        val CHAIN = Regex("""\S+:\S+""")
     }
 }
+
+private fun SeekerSignInPayload.message(address: String) = SignInMessage(
+    domain = domain.orEmpty(),
+    address = address,
+    statement = statement,
+    uri = uri,
+    version = version,
+    chainId = chainId,
+    nonce = nonce,
+    issuedAt = issuedAt,
+    expirationTime = expirationTime,
+    notBefore = notBefore,
+    requestId = requestId,
+    resources = resources,
+)
 
 private fun SeekerSignInPayload.toJson() = buildJsonObject {
     fun field(name: String, value: String?) {

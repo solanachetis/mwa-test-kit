@@ -11,6 +11,17 @@ import kotlinx.coroutines.delay
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
+/** What happens when the app opens the wallet. */
+public enum class WalletLaunch {
+    CONNECTS,
+
+    /** The user comes back to the app before the wallet has connected: the app knows at once. */
+    CLOSED_BEFORE_CONNECTING,
+
+    /** The wallet opens but never connects back: the app waits for its association timeout. */
+    NEVER_CONNECTS,
+}
+
 /**
  * Connects Seeker Connect to a [FakeWallet], in place of the phone's wallet:
  *
@@ -27,9 +38,9 @@ public class FakeSeekerLink<H>(public val wallet: FakeWallet = FakeWallet()) : S
     @Volatile
     public var otherWalletUris: Set<String> = emptySet()
 
-    /** False when the wallet opens but never connects back: the app then waits for its association timeout. */
+    /** What the next launches of the wallet do. */
     @Volatile
-    public var walletConnects: Boolean = true
+    public var walletLaunch: WalletLaunch = WalletLaunch.CONNECTS
 
     private val launchList = CopyOnWriteArrayList<String?>()
     private val opened = AtomicInteger()
@@ -65,12 +76,17 @@ public class FakeSeekerLink<H>(public val wallet: FakeWallet = FakeWallet()) : S
         launchList += target
         var session: FakeSeekerWallet? = null
         try {
-            if (!walletConnects) {
-                delay(config.associationTimeoutMs)
-                throw SeekerConnectException(
-                    Code.ASSOCIATION_FAILED,
-                    "No wallet completed association within ${config.associationTimeoutMs} ms",
-                )
+            when (walletLaunch) {
+                WalletLaunch.CONNECTS -> Unit
+                WalletLaunch.CLOSED_BEFORE_CONNECTING ->
+                    throw SeekerConnectException(Code.ASSOCIATION_FAILED, "No wallet completed association")
+                WalletLaunch.NEVER_CONNECTS -> {
+                    delay(config.associationTimeoutMs)
+                    throw SeekerConnectException(
+                        Code.ASSOCIATION_FAILED,
+                        "No wallet completed association within ${config.associationTimeoutMs} ms",
+                    )
+                }
             }
             session = FakeSeekerWallet(wallet.newSession(), config)
             opened.incrementAndGet()

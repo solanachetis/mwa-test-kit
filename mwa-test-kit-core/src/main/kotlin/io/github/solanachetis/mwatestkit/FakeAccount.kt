@@ -29,11 +29,7 @@ public class FakeAccount private constructor(
 
     /** True if [signature] is this account's signature of exactly [message]. */
     public fun verify(message: ByteArray, signature: ByteArray): Boolean =
-        signature.size == SIGNATURE_SIZE && Ed25519Signer().run {
-            init(false, Ed25519PublicKeyParameters(publicKeyBytes, 0))
-            update(message, 0, message.size)
-            verifySignature(signature)
-        }
+        isSignatureOf(publicKeyBytes, message, signature)
 
     override fun toString(): String = "FakeAccount($label, $address)"
 
@@ -48,4 +44,14 @@ public class FakeAccount private constructor(
             return FakeAccount(Ed25519PrivateKeyParameters(seed, 0), label)
         }
     }
+}
+
+internal fun isSignatureOf(publicKey: ByteArray, message: ByteArray, signature: ByteArray): Boolean = try {
+    signature.size == FakeAccount.SIGNATURE_SIZE && Ed25519Signer().run {
+        init(false, Ed25519PublicKeyParameters(publicKey, 0))
+        update(message, 0, message.size)
+        verifySignature(signature)
+    }
+} catch (_: IllegalArgumentException) {
+    false // not a public key: some addresses have no private key
 }

@@ -31,7 +31,7 @@ import kotlin.test.assertTrue
 class OfficialClientTest {
     private val alice = FakeAccount.numbered(1)
     private val bob = FakeAccount.numbered(2)
-    private val wallet = FakeWallet(listOf(alice, bob), maxMessagesPerRequest = 5)
+    private val wallet = FakeWallet(listOf(alice, bob)).apply { maxMessagesPerRequest = 5 }
     private val messages = arrayOf("un".encodeToByteArray(), "deux".encodeToByteArray())
 
     private val replies = Executors.newSingleThreadExecutor()
@@ -126,7 +126,7 @@ class OfficialClientTest {
     @Test
     fun `sees a refusal as an MWA error`() {
         val client = connect().apply { authorizeOnDevnet() }
-        wallet.willAnswer(Answer.DECLINE)
+        wallet.willAnswer(Answer.Decline)
         val failure = assertFailsWith<ExecutionException> {
             client.signMessagesDetached(messages, arrayOf(alice.publicKey)).get(5, TimeUnit.SECONDS)
         }
@@ -135,7 +135,7 @@ class OfficialClientTest {
 
     @Test
     fun `reports a timeout when the wallet stays silent`() {
-        wallet.willAnswer(Answer.NO_REPLY)
+        wallet.willAnswer(Answer.NoReply)
         val pending = connect(timeoutMs = 300)
             .authorize(null, null, "Test app", ProtocolContract.CHAIN_SOLANA_DEVNET, null, null, null, null)
         val failure = assertFailsWith<ExecutionException> { pending.get(5, TimeUnit.SECONDS) }

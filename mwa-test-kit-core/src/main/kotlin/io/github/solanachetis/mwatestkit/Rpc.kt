@@ -18,12 +18,34 @@ internal const val INVALID_PARAMS = -32602
 internal const val AUTHORIZATION_FAILED = -1
 internal const val INVALID_PAYLOADS = -2
 internal const val NOT_SIGNED = -3
+internal const val NOT_SUBMITTED = -4
 internal const val TOO_MANY_PAYLOADS = -6
 internal const val CHAIN_NOT_SUPPORTED = -7
 
 internal class RpcError(val code: Int, override val message: String, val data: JsonObject? = null) : Exception(message)
 
-internal fun parseJson(text: String): JsonElement = Json.parseToJsonElement(text)
+internal fun parseJson(text: String): JsonElement {
+    // Reading and writing JSON is recursive: without a limit, a deeply nested request overflows the stack.
+    require(depthOf(text) <= 100) { "Nested too deeply" }
+    return Json.parseToJsonElement(text)
+}
+
+private fun depthOf(json: String): Int {
+    var depth = 0
+    var deepest = 0
+    var inText = false
+    var i = 0
+    while (i < json.length) {
+        when (json[i]) {
+            '"' -> inText = !inText
+            '\\' -> i++ // the next character is escaped
+            '[', '{' -> if (!inText) deepest = maxOf(deepest, ++depth)
+            ']', '}' -> if (!inText) depth--
+        }
+        i++
+    }
+    return deepest
+}
 
 /** The text under [key], or null if it is absent. */
 internal fun JsonObject.text(key: String): String? = when (val value = this[key]) {
@@ -41,10 +63,10 @@ internal fun JsonObject.texts(key: String): List<String>? = when (val value = th
     else -> throw RpcError(INVALID_PARAMS, "$key must be a list")
 }
 
-/** The non-empty list of base64 texts under [key], decoded. */
-internal fun bytesList(params: JsonObject, key: String): List<ByteArray> {
+/** The list of base64 texts under [key], decoded. */
+internal fun bytesList(params: JsonObject, key: String, mayBeEmpty: Boolean = false): List<ByteArray> {
     val list = params[key] as? JsonArray
-    if (list.isNullOrEmpty()) throw RpcError(INVALID_PARAMS, "$key must be a non-empty list")
+    if (list == null || (list.isEmpty() && !mayBeEmpty)) throw RpcError(INVALID_PARAMS, "$key must be a non-empty list")
     return list.map { item ->
         val text = (item as? JsonPrimitive)?.takeIf { it.isString }?.content
             ?: throw RpcError(INVALID_PARAMS, "$key must hold texts")

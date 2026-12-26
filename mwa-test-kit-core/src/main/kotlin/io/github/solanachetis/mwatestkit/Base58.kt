@@ -21,9 +21,9 @@ public object Base58 {
 
     /** @throws IllegalArgumentException if [text] is not base58. */
     public fun decode(text: String): ByteArray {
-        val number = text.fold(BigInteger.ZERO) { sum, letter ->
+        val number = text.foldIndexed(BigInteger.ZERO) { i, sum, letter ->
             val digit = ALPHABET.indexOf(letter)
-            require(digit >= 0) { "Not base58" }
+            require(digit >= 0) { "Character '$letter' at [$i] is not a valid base58 character" }
             sum * BASE + BigInteger.valueOf(digit.toLong())
         }
         val zeros = ByteArray(text.takeWhile { it == ALPHABET[0] }.length)
