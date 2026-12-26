@@ -33,6 +33,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -107,6 +108,33 @@ class SeekerConnectTest {
         assertEquals(Code.REQUEST_DECLINED, failure { seeker.signTransactions(Unit, listOf(transaction)) })
         assertEquals(Code.REQUEST_DECLINED, failure { seeker.signMessages(Unit, listOf(alice.address), listOf(hello)) })
         assertEquals(Code.WALLET_ERROR, failure { seeker.signTransactions(Unit, listOf(byteArrayOf(40, 50, 60, 70))) })
+    }
+
+    /** What the wallet of a real Seeker replied to the same requests, on 2026-12-26. */
+    @Test
+    fun `behaves as the wallet of a Seeker`() = runTest {
+        val phone = FakeWallet.likeSeeker(listOf(alice))
+        val app = SeekerConnect(SeekerConnectConfig(DappIdentity("My app", "https://example.com")), FakeSeekerLink<Unit>(phone))
+        phone.willAnswer(Answer.Decline)
+        assertEquals(Code.SESSION_CLOSED, failure { app.connect(Unit) })
+
+        val capabilities = assertNotNull(app.connect(Unit).capabilities)
+        assertEquals(20, capabilities.maxMessagesPerRequest)
+        assertEquals(20, capabilities.maxTransactionsPerRequest)
+        assertEquals(listOf<Any>("legacy", 0, 1), capabilities.supportedTransactionVersions)
+        assertEquals(listOf("solana:signTransactions"), capabilities.features)
+        assertFalse(capabilities.supportsSignAndSendTransactions)
+
+        val signed = app.signMessages(Unit, listOf(alice.address), listOf(hello, hello))
+        assertEquals(listOf(true, true), signed.map { alice.verify(hello, it) })
+        phone.willAnswer(Answer.Decline)
+        app.transact(Unit) {
+            assertEquals(Code.SESSION_CLOSED, failure { signMessages(listOf(alice.address), listOf(hello)) })
+            assertEquals(Code.SESSION_CLOSED, failure { getCapabilities() })
+        }
+        val proof = app.signIn(Unit, SeekerSignInPayload(statement = "Bonjour"))
+        assertTrue(alice.verify(proof.signedMessage, proof.signature))
+        assertEquals("authorize", phone.calls.last { it.method != "get_capabilities" }.method)
     }
 
     @Test

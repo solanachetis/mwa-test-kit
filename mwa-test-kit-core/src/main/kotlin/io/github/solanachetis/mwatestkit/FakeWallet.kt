@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicLong
 public sealed class Answer {
     public data object Approve : Answer()
 
-    /** The user refuses. */
+    /** The user refuses. The app is told, unless [FakeWallet.closesWhenDeclined]. */
     public data object Decline : Answer()
 
     /** The wallet never replies: use it to test your timeouts. */
@@ -116,6 +116,17 @@ public class FakeWallet(
     /** False for a wallet that ignores Sign in with Solana, as the specification allows. */
     @Volatile
     public var supportsSignIn: Boolean = true
+
+    /**
+     * True for a wallet that ends the session when the user refuses: [Answer.Decline] then acts as
+     * [Answer.CloseWallet], and the app is never told that the user refused.
+     */
+    @Volatile
+    public var closesWhenDeclined: Boolean = false
+
+    /** Set by [likeSeeker]. Null to announce what this wallet can do. */
+    private var announcedFeatures: List<String>? = null
+    private var announcedVersions: List<JsonPrimitive> = listOf(JsonPrimitive("legacy"), JsonPrimitive(0))
 
     /** The answers planned with [willAnswer] and not used yet. Check that it is empty at the end of a test. */
     public val pendingAnswers: List<Answer> get() = synchronized(lock) { answers.toList() }
@@ -236,13 +247,14 @@ public class FakeWallet(
             "get_capabilities" -> buildJsonObject {
                 maxMessagesPerRequest?.let { put("max_messages_per_request", it) }
                 maxTransactionsPerRequest?.let { put("max_transactions_per_request", it) }
-                put("supported_transaction_versions", JsonArray(listOf(JsonPrimitive("legacy"), JsonPrimitive(0))))
-                put("features", JsonArray(listOfNotNull(
-                    "solana:signTransactions",
+                put("supported_transaction_versions", JsonArray(announcedVersions))
+                val features = announcedFeatures ?: listOfNotNull(
+                    SIGN_TRANSACTIONS,
                     // Mandatory, so the specification does not list it, but the official client only sees it here.
                     "solana:signAndSendTransaction",
                     "solana:signInWithSolana".takeIf { supportsSignIn },
-                ).map(::JsonPrimitive)))
+                )
+                put("features", JsonArray(features.map(::JsonPrimitive)))
             }
             "sign_messages" -> signMessages(params)
             "sign_transactions" -> signTransactions(params)?.let { signed -> bytesResult("signed_payloads", signed) }
@@ -370,7 +382,10 @@ public class FakeWallet(
         private fun askUser(errorIfDeclined: Int, forSending: Boolean = false): Answer? {
             when (val answer = answers.removeFirstOrNull() ?: Answer.Approve) {
                 Answer.Approve -> return answer
-                Answer.Decline -> throw RpcError(errorIfDeclined, "Declined by the user")
+                Answer.Decline -> {
+                    if (!closesWhenDeclined) throw RpcError(errorIfDeclined, "Declined by the user")
+                    isClosed = true
+                }
                 Answer.NoReply -> return null
                 Answer.CloseWallet -> isClosed = true
                 is Answer.NotSent -> {
@@ -384,6 +399,34 @@ public class FakeWallet(
         private fun checkAccess(payloads: List<ByteArray>, max: Int?) {
             if (token !in chainByToken) throw RpcError(AUTHORIZATION_FAILED, "Call authorize first")
             if (max != null && payloads.size > max) throw RpcError(TOO_MANY_PAYLOADS, "At most $max per request")
+        }
+    }
+
+    public companion object {
+        private const val SIGN_TRANSACTIONS = "solana:signTransactions"
+
+        /**
+         * A wallet set up as the one of a Seeker was seen to behave (Seed Vault Wallet 1.24.0, December 2026):
+         * - it replies to `sign_messages` with the signatures alone;
+         * - refusing ends the session, and the app gets no reply, see [closesWhenDeclined]. Seen for connecting and for
+         *   signing messages;
+         * - it announces at most 20 messages and 20 transactions per request, the versions legacy, 0 and 1, and among
+         *   the features only `solana:signTransactions`, whatever [supportsSignIn] says. Sign in with Solana works even so.
+         *
+         * It is not a Seeker: this class refuses transactions of version 1, and signs the others unchanged where a
+         * Seeker first changes them. The README lists the differences.
+         *
+         * It follows that version of the wallet: a later version of this kit may follow a newer one.
+         */
+        @JvmStatic
+        @JvmOverloads
+        public fun likeSeeker(accounts: List<FakeAccount> = listOf(FakeAccount.numbered(1))): FakeWallet = FakeWallet(accounts).apply {
+            signedMessageFormat = SignedMessageFormat.SIGNATURES_ONLY
+            closesWhenDeclined = true
+            maxMessagesPerRequest = 20
+            maxTransactionsPerRequest = 20
+            announcedVersions = listOf(JsonPrimitive("legacy"), JsonPrimitive(0), JsonPrimitive(1))
+            announcedFeatures = listOf(SIGN_TRANSACTIONS)
         }
     }
 }

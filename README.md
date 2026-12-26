@@ -74,6 +74,34 @@ val signed = seeker.signTransactions(Unit, listOf(sampleTransaction(alice)))
 
 Waiting times follow the test clock of `runTest`: a 90-second timeout takes no real time.
 
+## Like a Seeker
+
+`FakeWallet()` follows the MWA specification. The wallet of a Seeker does not always: `FakeWallet.likeSeeker()` acts as
+Seed Vault Wallet 1.24.0 did in December 2026.
+
+- **A refusal ends the session** (seen for connecting and signing messages). Your app gets `SESSION_CLOSED`, not
+  `AUTHORIZATION_DECLINED` or `REQUEST_DECLINED`.
+- A signed message comes back as the signature alone.
+- `getCapabilities()` announces at most 20 messages and 20 transactions, and neither sending transactions nor Sign in
+  with Solana. Signing in works even so. The kit refuses more than 20; we did not try on a Seeker.
+
+**A Seeker changes your transaction before signing it:** it adds or replaces the instructions that set the compute limit
+and the priority fee. This kit signs your bytes unchanged. Always use the transaction you get back, never your own copy.
+
+Three requests get another answer on a Seeker. The kit refuses them all, because an app should not send them:
+
+| Your app sends | Seeker | This kit |
+|---|---|---|
+| A chain that does not exist | Connects | `WALLET_ERROR` (-7) |
+| An address that is not the wallet's, to sign a message | Signs with its own account | `WALLET_ERROR` (-32602) |
+| An `auth_token` that is not base64 | No reply: `SESSION_CLOSED` after 90 seconds | `AUTHORIZATION_DECLINED` |
+
+So always check that a signature comes from the address you asked for.
+
+Two more limits: the kit announces transactions of version 1, as a Seeker does, but refuses them. And it still accepts
+`signAndSendTransactions`, which a Seeker does not announce; we did not try it there. A later version of the kit may
+follow a newer wallet.
+
 ## With another MWA client
 
 `FakeWallet.newSession().handle(request)` takes a JSON-RPC request and returns the reply, or null when the wallet stays
@@ -89,6 +117,8 @@ thread: that client ignores a reply that arrives before its own send has returne
   and bad, and must give the same results and the same exceptions.
 - All of this with Seeker Connect 0.2.0 and 0.3.0. The kit asks for 0.2.0 or later: your tests keep your app's version.
 - Solana Mobile's Android client 2.2.1, unchanged, talks to the wallet.
+- The wallet of a real Seeker (Seed Vault Wallet 1.24.0) got the same requests, for connecting,
+  messages and sign-in. Transactions were not compared.
 - Signatures are verified with the JDK, and transactions are built with Solana Mobile's `web3-solana`.
 
 ## Not covered
