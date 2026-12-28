@@ -1,5 +1,8 @@
 # mwa-test-kit
 
+[![CI](https://github.com/solanachetis/mwa-test-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/solanachetis/mwa-test-kit/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+
 A fake Solana wallet for tests. It speaks Mobile Wallet Adapter (MWA) 2.0, plugs into Seeker Connect, and needs no
 phone, emulator or Android.
 
@@ -138,3 +141,17 @@ A fake wallet only imitates known behavior. Test on a real phone before a releas
 `./gradlew :mwa-test-kit-core:build :mwa-test-kit-seeker-connect:build :official-client-check:testDebugUnitTest`
 (JDK 21, Android SDK 37). Add `-PseekerConnect=0.2.0` or `0.3.0` to choose the version of Seeker
 Connect the tests use.
+
+---
+
+## SolanaChetis Seeker Toolkit
+
+Part of a modular set of open-source tools for building and testing Solana Seeker apps:
+
+- [`mwa-test-kit`](https://github.com/solanachetis/mwa-test-kit) — Fake MWA 2.0 / Seeker Connect wallet for JVM & Android tests
+- [`solana-explain`](https://github.com/solanachetis/solana-explain) — Plain-language Solana transaction explainer (EN/FR + Compose sheet)
+- [`sgt-kotlin`](https://github.com/solanachetis/sgt-kotlin) — Seeker Genesis Token (SGT) & Sign-In With Solana (SIWS) verification
+- [`jupiter-kotlin`](https://github.com/solanachetis/jupiter-kotlin) — Typed Kotlin client for Jupiter APIs with MWA signing bridge
+- [`skr-kotlin`](https://github.com/solanachetis/skr-kotlin) — Read-only `.skr` Seeker domain resolver
+- [`codama-kotlin`](https://github.com/solanachetis/codama-kotlin) & [`codama-kotlin-gradle-plugin`](https://github.com/solanachetis/codama-kotlin-gradle-plugin) — Codama-to-Kotlin client generator
+- [`seeker-preflight`](https://github.com/solanachetis/seeker-preflight) — Pre-submission CLI & GitHub Action for the Solana dApp Store
